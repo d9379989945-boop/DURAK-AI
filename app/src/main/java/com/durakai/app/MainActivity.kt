@@ -8,32 +8,22 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 
-private enum class Suit(val mark: String) { CLUBS("♣"), DIAMONDS("♦"), HEARTS("♥"), SPADES("♠") }
-private data class Card(val rank: Int, val suit: Suit) {
-    override fun toString() = "${listOf("", "", "", "", "", "6", "7", "8", "9", "10", "J", "Q", "K", "A")[rank]}${suit.mark}"
-}
 private class DurakTrainer {
-    private val deck = (6..14).flatMap { r -> Suit.values().map { s -> Card(r, s) } }.shuffled().toMutableList()
+    private val fullDeck = (6..14).flatMap { rank -> Suit.values().map { suit -> Card(rank, suit) } }
+    private var deck = fullDeck.shuffled()
     val hand = deck.take(6).toMutableList()
     val trump: Suit = deck.last().suit
-    fun suggestion(): String {
-        if (hand.isEmpty()) return "Рука пуста. Начни новую тренировку."
-        val low = hand.filter { it.suit != trump }.minByOrNull { it.rank }
-        val card = low ?: hand.minByOrNull { it.rank }!!
-        return "Совет: начни с ${card}. Старайся беречь козыри и старшие карты."
-    }
-    fun discardOne(): String {
-        if (hand.isEmpty()) return "Карты закончились."
-        val card = hand.minWithOrNull(compareBy<Card> { if (it.suit == trump) 1 else 0 }.thenBy { it.rank })!!
-        hand.remove(card)
-        return "Тренировочный ход: ${card}. Осталось карт: ${hand.size}."
-    }
+
+    fun sampleAttack(): Card = fullDeck.filter { it !in hand }.random()
 }
 
 class MainActivity : Activity() {
     private lateinit var trainer: DurakTrainer
     private lateinit var status: TextView
     private lateinit var handView: TextView
+    private lateinit var modeView: TextView
+    private lateinit var attackView: TextView
+    private var mode = GameMode.THROW_IN
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -45,63 +35,109 @@ class MainActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(24, 36, 24, 24)
+            setPadding(22, 28, 22, 24)
         }
-        val title = TextView(this).apply {
+        root.addView(TextView(this).apply {
             text = "DURAK AI"
             textSize = 30f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-        }
-        val subtitle = TextView(this).apply {
-            text = "Тренажёр стратегии • колода 36 карт"
+        })
+        root.addView(TextView(this).apply {
+            text = "Стратегический тренажёр • 36 карт"
             textSize = 16f
             gravity = Gravity.CENTER
+        })
+        modeView = TextView(this).apply {
+            textSize = 18f
+            gravity = Gravity.CENTER
+            setPadding(0, 20, 0, 8)
         }
+        root.addView(modeView)
+        val modes = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        modes.addView(Button(this).apply {
+            text = "Подкидной"
+            setOnClickListener { mode = GameMode.THROW_IN; updateMode() }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        modes.addView(Button(this).apply {
+            text = "Переводной"
+            setOnClickListener { mode = GameMode.TRANSFER; updateMode() }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        root.addView(modes)
+
         status = TextView(this).apply {
             textSize = 18f
             gravity = Gravity.CENTER
-            setPadding(0, 28, 0, 18)
+            setPadding(0, 20, 0, 14)
         }
+        root.addView(status)
+        root.addView(TextView(this).apply { text = "Твои карты:"; textSize = 18f })
         handView = TextView(this).apply {
             textSize = 24f
             gravity = Gravity.CENTER
-            setPadding(0, 12, 0, 24)
+            setPadding(0, 12, 0, 18)
         }
-        val advice = Button(this).apply {
-            text = "Подсказать ход"
-            setOnClickListener { status.text = trainer.suggestion() }
-        }
-        val move = Button(this).apply {
-            text = "Сделать тренировочный ход"
-            setOnClickListener {
-                status.text = trainer.discardOne()
-                refreshHand()
-            }
-        }
-        val restart = Button(this).apply {
-            text = "Новая раздача"
-            setOnClickListener {
-                trainer = DurakTrainer()
-                status.text = "Новая раздача готова."
-                refreshHand()
-            }
-        }
-        root.addView(title)
-        root.addView(subtitle)
-        root.addView(status)
-        root.addView(TextView(this).apply { text = "Твои карты:"; textSize = 18f })
         root.addView(handView)
-        root.addView(TextView(this).apply { text = "Козырь: ${trainer.trump.mark}"; textSize = 18f })
-        root.addView(advice)
-        root.addView(move)
-        root.addView(restart)
+        attackView = TextView(this).apply {
+            textSize = 18f
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, 14)
+        }
+        root.addView(attackView)
+        root.addView(TextView(this).apply {
+            text = "Выбери игровую ситуацию:"
+            textSize = 17f
+        })
+        root.addView(actionButton("Подсказать атаку") { advise(Situation.ATTACK) })
+        root.addView(actionButton("Подсказать защиту") { advise(Situation.DEFEND) })
+        root.addView(actionButton("Проверить перевод") { advise(Situation.TRANSFER) })
+        root.addView(actionButton("Новая раздача") {
+            trainer = DurakTrainer()
+            status.text = "Новая раздача готова."
+            attackView.text = ""
+            refreshHand()
+        })
         setContentView(root)
-        status.text = "Готов к тренировке. Нажми «Подсказать ход»."
+        updateMode()
+        status.text = "Готов к тренировке. Выбери ситуацию."
         refreshHand()
+    }
+
+    private fun actionButton(label: String, action: () -> Unit) = Button(this).apply {
+        text = label
+        setOnClickListener { action() }
+    }
+
+    private fun updateMode() {
+        modeView.text = if (mode == GameMode.THROW_IN)
+            "Режим: ПОДКИДНОЙ"
+        else "Режим: ПЕРЕВОДНОЙ"
+    }
+
+    private fun advise(situation: Situation) {
+        val engine = StrategyEngine(trainer.hand, trainer.trump)
+        val advice = when (situation) {
+            Situation.ATTACK -> engine.recommendAttack()
+            Situation.DEFEND -> {
+                val incoming = trainer.sampleAttack()
+                attackView.text = "Атакующая карта соперника: ${incoming.label}"
+                engine.recommendDefense(incoming)
+            }
+            Situation.TRANSFER -> {
+                if (mode != GameMode.TRANSFER) {
+                    status.text = "Переключи режим на «Переводной», чтобы проверить перевод."
+                    return
+                }
+                val incoming = trainer.sampleAttack()
+                attackView.text = "Атакующая карта соперника: ${incoming.label}"
+                engine.recommendTransfer(incoming)
+            }
+        }
+        status.text = "${advice.title}\n${advice.explanation}"
     }
 
     private fun refreshHand() {
         handView.text = trainer.hand.joinToString("   ")
+        attackView.text = "Козырь: ${trainer.trump.mark}"
     }
 }
